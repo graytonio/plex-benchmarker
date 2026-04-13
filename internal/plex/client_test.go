@@ -3,6 +3,7 @@ package plex_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/graytonw/plex-benchmarker/internal/plex"
@@ -42,4 +43,58 @@ func TestClientGet_BaseURLFormat(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	resp.Body.Close()
+}
+
+func TestClientGet_WithToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Plex-Token"); got != "mytoken" {
+			t.Errorf("expected X-Plex-Token: mytoken, got %q", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := plex.NewClient(srv.Listener.Addr().String(), "mytoken")
+	resp, err := client.Get("/library/sections", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	resp.Body.Close()
+}
+
+func TestClientGet_WithQueryParams(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("type"); got != "1" {
+			t.Errorf("expected query param type=1, got %q", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := plex.NewClient(srv.Listener.Addr().String(), "")
+	params := url.Values{}
+	params.Set("type", "1")
+	resp, err := client.Get("/library/sections/1/all", params)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	resp.Body.Close()
+}
+
+func TestClientGetURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("segment data"))
+	}))
+	defer srv.Close()
+
+	client := plex.NewClient("127.0.0.1:9999", "") // different host — GetURL uses the abs URL directly
+	fullURL := "http://" + srv.Listener.Addr().String() + "/seg/0.ts"
+	resp, err := client.GetURL(fullURL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected 200, got %d", resp.StatusCode)
+	}
 }
