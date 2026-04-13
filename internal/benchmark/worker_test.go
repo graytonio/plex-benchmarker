@@ -161,8 +161,11 @@ func TestWorker_Transcode_LogsRequestEvents(t *testing.T) {
 	for _, e := range events {
 		if e.Outcome == "ok" {
 			okCount++
-			if e.LatencyMs <= 0 {
-				t.Error("ok event must have latency_ms > 0")
+			if e.LatencyMs < 0 {
+				t.Error("ok event must have non-negative latency_ms")
+			}
+			if e.StatusCode != http.StatusOK {
+				t.Errorf("ok event must have status_code 200, got %d", e.StatusCode)
 			}
 			if e.DeliveryRatio <= 0 {
 				t.Error("ok event must have delivery_ratio > 0")
@@ -171,5 +174,58 @@ func TestWorker_Transcode_LogsRequestEvents(t *testing.T) {
 	}
 	if okCount == 0 {
 		t.Error("expected at least one ok request event")
+	}
+}
+
+func TestWorker_DirectPlay_LogsRequestEvents(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/library/parts/") {
+			w.Header().Set("Content-Range", "bytes 0-999/100000")
+			w.WriteHeader(http.StatusPartialContent)
+			w.Write(make([]byte, 1000))
+		}
+	}))
+	defer srv.Close()
+
+	client := plex.NewClient(srv.Listener.Addr().String(), "")
+	cfg := plex.StreamConfig{
+		Item: &plex.MediaItem{
+			PartID:   "42",
+			Width:    1920,
+			Bitrate:  1000,
+			Duration: 60000,
+		},
+		Type:      plex.StreamTypeDirect,
+		SessionID: "sess-direct-log",
+		ClientID:  "client-direct-log",
+	}
+
+	cl := &capLog{}
+	w := benchmark.NewWorker(3, client, cfg, cl)
+	w.Start()
+	time.Sleep(600 * time.Millisecond)
+	w.Stop()
+
+	events := cl.ofType("request")
+	if len(events) == 0 {
+		t.Fatal("expected at least one request log event from direct-play worker")
+	}
+	var okCount int
+	for _, e := range events {
+		if e.WorkerID != 3 {
+			t.Errorf("expected worker_id 3, got %d", e.WorkerID)
+		}
+		if e.Outcome == "ok" {
+			okCount++
+			if e.StatusCode != http.StatusPartialContent {
+				t.Errorf("ok direct-play event must have status_code 206, got %d", e.StatusCode)
+			}
+			if e.DeliveryRatio <= 0 {
+				t.Error("ok direct-play event must have delivery_ratio > 0")
+			}
+		}
+	}
+	if okCount == 0 {
+		t.Error("expected at least one ok request event from direct-play worker")
 	}
 }

@@ -150,7 +150,7 @@ func (w *Worker) runTranscodeLoop() {
 			Type:          "request",
 			WorkerID:      w.ID,
 			StatusCode:    http.StatusOK,
-			LatencyMs:     latencyMs(deliveryTime),
+			LatencyMs:     deliveryTime.Milliseconds(),
 			DeliveryRatio: ratio,
 			Outcome:       "ok",
 		})
@@ -253,7 +253,7 @@ func (w *Worker) runDirectLoop() {
 			Type:          "request",
 			WorkerID:      w.ID,
 			StatusCode:    resp.StatusCode,
-			LatencyMs:     latencyMs(deliveryTime),
+			LatencyMs:     deliveryTime.Milliseconds(),
 			DeliveryRatio: ratio,
 			Outcome:       "ok",
 		})
@@ -271,16 +271,6 @@ func (w *Worker) runDirectLoop() {
 			}
 		}
 	}
-}
-
-// latencyMs returns d in milliseconds, floored to 1 to avoid reporting 0
-// for sub-millisecond loopback responses in tests and fast local servers.
-func latencyMs(d time.Duration) int64 {
-	ms := d.Milliseconds()
-	if ms < 1 {
-		return 1
-	}
-	return ms
 }
 
 // deleteTranscodeSession sends the teardown DELETE to Plex. Errors are ignored.
