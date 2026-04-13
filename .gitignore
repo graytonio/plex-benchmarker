@@ -1,0 +1,25 @@
+# Build output
+plex-benchmarker
+dist/
+
+# Go
+*.test
+*.out
+vendor/
+
+# Environment
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Brainstorming / superpowers artifacts
+.superpowers/
