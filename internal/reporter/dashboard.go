@@ -41,7 +41,9 @@ func (d *Dashboard) Update(resolution, streamType string, snaps []benchmark.Metr
 	d.linesWritten = len(lines)
 }
 
-// PrintSummary writes a non-overwriting final summary after all scenarios complete.
+// PrintSummary writes a final summary and resets linesWritten to 0.
+// It is intended to be called once at the end of a benchmark run; subsequent
+// Update or PrintSummary calls will not clear this output.
 func (d *Dashboard) PrintSummary(results []benchmark.ScenarioResult) {
 	d.clearPrevious()
 	fmt.Fprintln(d.out, "")
@@ -80,7 +82,9 @@ func (d *Dashboard) renderTable(resolution, streamType string, snaps []benchmark
 
 	for _, s := range snaps {
 		color, dot := stateColor(s.State)
-		status := fmt.Sprintf("%s%s %-9s%s", color, dot, s.State.String(), colorReset)
+		// %-10s pads state to 10 visible chars; with the dot and space the
+		// column is 12 visible chars wide, matching the %-12s header above.
+		status := fmt.Sprintf("%s%s %-10s%s", color, dot, s.State.String(), colorReset)
 		line := fmt.Sprintf("#%-7d %s %-8.2f %-9s %-9s %d",
 			s.StreamID,
 			status,
