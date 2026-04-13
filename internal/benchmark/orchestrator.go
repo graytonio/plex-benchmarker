@@ -50,7 +50,7 @@ func (o *Orchestrator) RunScenario(ctx context.Context, item *plex.MediaItem, st
 	typeStr := string(streamType)
 
 	o.log.Log(logger.Event{
-		Time:        time.Now(),
+		Time:        startTime,
 		Type:        "scenario_start",
 		Resolution:  resolution,
 		StreamType:  typeStr,
@@ -97,6 +97,9 @@ loop:
 
 		stable := o.waitForStability(ctx, resolution, typeStr, workers, &maxStable)
 		if !stable {
+			if ctx.Err() != nil {
+				break loop // reason stays "interrupted"
+			}
 			reason = "stability_failure"
 			if maxStable > len(workers)-1 {
 				maxStable = len(workers) - 1
