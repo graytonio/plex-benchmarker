@@ -2,7 +2,10 @@ package logger
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
+	"sync"
 	"time"
 )
 
@@ -56,6 +59,7 @@ func (Nop) Log(Event) {}
 type AsyncLogger struct {
 	ch   chan Event
 	done chan struct{}
+	once sync.Once
 }
 
 // NewAsyncLogger creates an AsyncLogger writing to w with the given channel buffer size.
@@ -81,15 +85,20 @@ func (l *AsyncLogger) Log(e Event) {
 
 // Close flushes all buffered events and waits for the drain goroutine to exit.
 // Must be called before program exit to avoid losing buffered events.
+// Safe to call multiple times.
 func (l *AsyncLogger) Close() {
-	close(l.ch)
-	<-l.done
+	l.once.Do(func() {
+		close(l.ch)
+		<-l.done
+	})
 }
 
 func (l *AsyncLogger) drain(w io.Writer) {
 	defer close(l.done)
 	enc := json.NewEncoder(w)
 	for e := range l.ch {
-		enc.Encode(e) //nolint:errcheck
+		if err := enc.Encode(e); err != nil {
+			fmt.Fprintf(os.Stderr, "logger: encode error: %v\n", err)
+		}
 	}
 }
