@@ -1,0 +1,36 @@
+[env]
+BINARY = "plex-benchmarker"
+MODULE = "github.com/graytonw/plex-benchmarker"
+VERSION = "dev"
+LDFLAGS = "-trimpath -ldflags=-s -w"
+
+[tasks.build]
+description = "Build the plex-benchmarker binary"
+run = "go build -trimpath -ldflags='-s -w' -o plex-benchmarker ./cmd/plex-benchmarker/"
+
+[tasks.test]
+description = "Run all tests"
+run = "go test ./... -timeout 60s"
+
+[tasks.lint]
+description = "Run go vet"
+run = "go vet ./..."
+
+[tasks.docker]
+description = "Build Docker image"
+run = "docker build -t plex-benchmarker:${VERSION} ."
+
+[tasks.cross]
+description = "Cross-compile for all target platforms"
+run = """
+mkdir -p dist
+GOOS=linux   GOARCH=amd64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-linux-amd64   ./cmd/plex-benchmarker/
+GOOS=linux   GOARCH=arm64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-linux-arm64   ./cmd/plex-benchmarker/
+GOOS=darwin  GOARCH=amd64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-darwin-amd64  ./cmd/plex-benchmarker/
+GOOS=darwin  GOARCH=arm64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-darwin-arm64  ./cmd/plex-benchmarker/
+GOOS=windows GOARCH=amd64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-windows-amd64.exe ./cmd/plex-benchmarker/
+"""
+
+[tasks.clean]
+description = "Remove build artifacts"
+run = "rm -f plex-benchmarker && rm -rf dist/"
