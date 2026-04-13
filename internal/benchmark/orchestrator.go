@@ -159,6 +159,10 @@ func anyUnhealthy(snaps []MetricsSnapshot) bool {
 		if s.State != HealthStable {
 			return true
 		}
+		// A worker with no activity yet is not proven stable.
+		if s.SegmentsRequested == 0 {
+			return true
+		}
 	}
 	return false
 }

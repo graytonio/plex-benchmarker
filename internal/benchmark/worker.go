@@ -230,7 +230,3 @@ func (w *Worker) deleteTranscodeSession() {
 		resp.Body.Close()
 	}
 }
-
-func isContextErr(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
