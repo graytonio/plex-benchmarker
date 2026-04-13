@@ -89,3 +89,10 @@ func TestAsyncLogger_MaxStableStreams_ZeroSerializes(t *testing.T) {
 		t.Errorf("expected 0, got %v", v)
 	}
 }
+
+func TestAsyncLogger_Close_SafeToCallTwice(t *testing.T) {
+	var buf bytes.Buffer
+	l := logger.NewAsyncLogger(&buf, 10)
+	l.Close()
+	l.Close() // must not panic
+}
