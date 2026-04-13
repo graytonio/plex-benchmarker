@@ -50,6 +50,9 @@ type MetricsSnapshot struct {
 // rollingWindow is how many recent delivery samples to consider for health state.
 const rollingWindow = 10
 
+// latencyWindow caps the number of latency samples retained for percentile calculation.
+const latencyWindow = 1000
+
 // StreamMetrics accumulates per-stream counters and computes health state.
 // All methods are safe for concurrent use.
 type StreamMetrics struct {
@@ -79,6 +82,9 @@ func (m *StreamMetrics) RecordDelivery(ratio float64, latency time.Duration) {
 		m.deliveryRatios = m.deliveryRatios[len(m.deliveryRatios)-rollingWindow:]
 	}
 	m.latencies = append(m.latencies, latency)
+	if len(m.latencies) > latencyWindow {
+		m.latencies = m.latencies[len(m.latencies)-latencyWindow:]
+	}
 	m.updateState()
 }
 
@@ -120,7 +126,7 @@ func (m *StreamMetrics) Snapshot(id int) MetricsSnapshot {
 		sorted := make([]time.Duration, len(m.latencies))
 		copy(sorted, m.latencies)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-		snap.LatencyP50Ms = int64(sorted[len(sorted)/2].Milliseconds())
+		snap.LatencyP50Ms = int64(sorted[(len(sorted)-1)/2].Milliseconds())
 		snap.LatencyP95Ms = int64(sorted[int(float64(len(sorted))*0.95)].Milliseconds())
 	}
 	return snap

@@ -70,6 +70,17 @@ func TestMetricsSnapshot_Counts(t *testing.T) {
 	}
 }
 
+func TestHealthState_FailedLatches(t *testing.T) {
+	m := benchmark.NewStreamMetrics()
+	m.RecordError(false)
+	for i := 0; i < 15; i++ {
+		m.RecordDelivery(1.2, 100*time.Millisecond)
+	}
+	if m.Snapshot(1).State != benchmark.HealthFailed {
+		t.Error("failed state must not recover via RecordDelivery")
+	}
+}
+
 func TestHealthState_MarshalJSON(t *testing.T) {
 	b, err := json.Marshal(benchmark.HealthStable)
 	if err != nil {
