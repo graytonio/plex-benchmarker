@@ -43,7 +43,9 @@ func TestWriteReport_ValidJSON(t *testing.T) {
 
 func TestWriteReport_RunAt_IsISO8601(t *testing.T) {
 	var buf bytes.Buffer
-	reporter.WriteReport(&buf, "localhost:32400", nil)
+	if err := reporter.WriteReport(&buf, "localhost:32400", nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
 	var out struct {
 		RunAt time.Time `json:"run_at"`
@@ -53,5 +55,8 @@ func TestWriteReport_RunAt_IsISO8601(t *testing.T) {
 	}
 	if out.RunAt.IsZero() {
 		t.Error("run_at should not be zero")
+	}
+	if time.Since(out.RunAt) > 5*time.Second {
+		t.Errorf("run_at is too far in the past: %v", out.RunAt)
 	}
 }

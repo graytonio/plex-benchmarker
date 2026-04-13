@@ -18,6 +18,9 @@ type Report struct {
 
 // WriteReport serialises results as indented JSON to w.
 func WriteReport(w io.Writer, server string, results []benchmark.ScenarioResult) error {
+	if results == nil {
+		results = []benchmark.ScenarioResult{}
+	}
 	r := Report{
 		Server:    server,
 		RunAt:     time.Now().UTC(),
