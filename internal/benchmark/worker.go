@@ -66,9 +66,15 @@ func (w *Worker) run() {
 func (w *Worker) runTranscodeLoop() {
 	playlistURL := w.client.TranscodePlaylistURL(w.cfg)
 
-	resp, err := w.client.GetURL(playlistURL)
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, playlistURL, nil)
 	if err != nil {
-		w.Metrics.RecordError(isContextErr(err))
+		return
+	}
+	resp, err := w.client.Do(req)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
+		}
 		return
 	}
 	defer resp.Body.Close()
@@ -91,13 +97,18 @@ func (w *Worker) runTranscodeLoop() {
 		default:
 		}
 
-		start := time.Now()
-		segResp, err := w.client.GetURL(segURL)
+		segReq, err := http.NewRequestWithContext(w.ctx, http.MethodGet, segURL, nil)
 		if err != nil {
-			w.Metrics.RecordError(isContextErr(err))
-			if isContextErr(err) {
+			return
+		}
+
+		start := time.Now()
+		segResp, err := w.client.Do(segReq)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
 				return
 			}
+			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
 			continue
 		}
 
@@ -117,9 +128,11 @@ func (w *Worker) runTranscodeLoop() {
 		// Wait the remainder of the segment duration to simulate real playback pace.
 		wait := playlist.TargetDuration - deliveryTime
 		if wait > 0 {
+			timer := time.NewTimer(wait)
 			select {
-			case <-time.After(wait):
+			case <-timer.C:
 			case <-w.ctx.Done():
+				timer.Stop()
 				return
 			}
 		}
@@ -168,10 +181,10 @@ func (w *Worker) runDirectLoop() {
 		start := time.Now()
 		resp, err := w.client.Do(req)
 		if err != nil {
-			w.Metrics.RecordError(isContextErr(err))
-			if isContextErr(err) {
+			if errors.Is(err, context.Canceled) {
 				return
 			}
+			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
 			continue
 		}
 
@@ -192,9 +205,11 @@ func (w *Worker) runDirectLoop() {
 
 		wait := segmentDuration - deliveryTime
 		if wait > 0 {
+			timer := time.NewTimer(wait)
 			select {
-			case <-time.After(wait):
+			case <-timer.C:
 			case <-w.ctx.Done():
+				timer.Stop()
 				return
 			}
 		}
