@@ -6,6 +6,9 @@ import (
 	"io"
 )
 
+// plexStreamTypeVideo represents a video stream in Plex metadata
+const plexStreamTypeVideo = 1
+
 // MediaItem holds the resolved details needed to stream a piece of media.
 type MediaItem struct {
 	RatingKey string
@@ -46,8 +49,8 @@ func (c *Client) FindMedia(resolution string) (*MediaItem, error) {
 		}
 		for _, item := range items {
 			if item.Width >= minW && (best == nil || item.Duration > best.Duration) {
-				copy := item
-				best = &copy
+				it := item
+				best = &it
 			}
 		}
 	}
@@ -78,7 +81,11 @@ func (c *Client) GetMediaByKey(ratingKey string) (*MediaItem, error) {
 	if len(container.Videos) == 0 {
 		return nil, fmt.Errorf("no video found for key %s", ratingKey)
 	}
-	return videoToItem(container.Videos[0]), nil
+	item := videoToItem(container.Videos[0])
+	if item == nil {
+		return nil, fmt.Errorf("video %s has no usable media or stream data", ratingKey)
+	}
+	return item, nil
 }
 
 // — internal XML helpers —
@@ -94,9 +101,9 @@ type xmlSectionsContainer struct {
 }
 
 type xmlStream struct {
-	StreamType string `xml:"streamType,attr"`
-	Width      int    `xml:"width,attr"`
-	Height     int    `xml:"height,attr"`
+	StreamType int `xml:"streamType,attr"`
+	Width      int `xml:"width,attr"`
+	Height     int `xml:"height,attr"`
 }
 
 type xmlPart struct {
@@ -177,7 +184,7 @@ func videoToItem(v xmlVideo) *MediaItem {
 
 	width, height := 0, 0
 	for _, s := range p.Streams {
-		if s.StreamType == "1" { // video stream
+		if s.StreamType == plexStreamTypeVideo {
 			width, height = s.Width, s.Height
 			break
 		}

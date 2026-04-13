@@ -110,3 +110,16 @@ func TestGetMediaByKey(t *testing.T) {
 		t.Errorf("expected partID 101, got %s", item.PartID)
 	}
 }
+
+func TestGetMediaByKey_EmptyContainer(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/library/metadata/99", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><MediaContainer size="0"></MediaContainer>`))
+	})
+	_, client := newTestServer(t, mux)
+
+	_, err := client.GetMediaByKey("99")
+	if err == nil {
+		t.Fatal("expected error for empty container")
+	}
+}
