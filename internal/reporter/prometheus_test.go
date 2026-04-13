@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/graytonw/plex-benchmarker/internal/benchmark"
 	"github.com/graytonw/plex-benchmarker/internal/reporter"
@@ -16,9 +15,6 @@ func TestPrometheusReporter_MetricsEndpoint(t *testing.T) {
 		t.Fatalf("start server: %v", err)
 	}
 	defer pr.Shutdown()
-
-	// Give the server a moment to bind.
-	time.Sleep(50 * time.Millisecond)
 
 	snaps := []benchmark.MetricsSnapshot{
 		{StreamID: 1, State: benchmark.HealthStable, DeliveryRatio: 1.0, LatencyP50Ms: 200},

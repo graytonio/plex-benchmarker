@@ -24,14 +24,19 @@ type PrometheusReporter struct {
 	httpErrors   *prometheus.CounterVec
 	maxStable    *prometheus.GaugeVec
 
+	// lastHTTPErrors tracks the last-seen HTTPErrors+Timeouts per stream key so
+	// Update can add only the positive delta to the monotonic counter.
+	lastHTTPErrors map[string]int64
+
 	metricsPort int
 	pushURL     string
 	server      *http.Server
 	listener    net.Listener
 }
 
-// NewPrometheusReporter creates a reporter. metricsPort 0 disables the HTTP server.
-// pushURL "" disables pushgateway.
+// NewPrometheusReporter creates a reporter.
+// metricsPort 0 = OS-assigned ephemeral port (useful for tests); call StartServer
+// explicitly when a live endpoint is needed. pushURL "" disables pushgateway.
 func NewPrometheusReporter(metricsPort int, pushURL string) *PrometheusReporter {
 	reg := prometheus.NewRegistry()
 
@@ -39,9 +44,10 @@ func NewPrometheusReporter(metricsPort int, pushURL string) *PrometheusReporter 
 	streamLabels := []string{"scenario", "stream_id"}
 
 	p := &PrometheusReporter{
-		registry:    reg,
-		metricsPort: metricsPort,
-		pushURL:     pushURL,
+		registry:       reg,
+		metricsPort:    metricsPort,
+		pushURL:        pushURL,
+		lastHTTPErrors: make(map[string]int64),
 		streamCount: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "plex_benchmark_stream_count",
 			Help: "Current number of active streams.",
@@ -75,6 +81,7 @@ func NewPrometheusReporter(metricsPort int, pushURL string) *PrometheusReporter 
 }
 
 // StartServer binds the HTTP /metrics endpoint. Non-blocking after bind.
+// Port 0 lets the OS assign an ephemeral port; use Addr() to discover it.
 func (p *PrometheusReporter) StartServer() error {
 	addr := fmt.Sprintf(":%d", p.metricsPort)
 	ln, err := net.Listen("tcp", addr)
@@ -110,11 +117,21 @@ func (p *PrometheusReporter) Update(resolution, streamType string, snaps []bench
 		p.streamStatus.WithLabelValues(scenario, id).Set(float64(s.State))
 		p.deliverRatio.WithLabelValues(scenario, id).Set(s.DeliveryRatio)
 		p.segLatency.WithLabelValues(scenario, id).Observe(float64(s.LatencyP50Ms))
+
+		// httpErrors is a monotonic counter; add only the positive delta since
+		// the last Update call to avoid double-counting.
+		key := scenario + "_" + id
+		current := s.HTTPErrors + s.Timeouts
+		if delta := current - p.lastHTTPErrors[key]; delta > 0 {
+			p.httpErrors.WithLabelValues(scenario, id).Add(float64(delta))
+			p.lastHTTPErrors[key] = current
+		}
 	}
 }
 
 // Push sends the final scenario results to the configured Pushgateway.
-// No-op if pushURL is empty.
+// No-op if pushURL is empty. Push is intended to be called once at program exit;
+// gauge values set here persist in the registry after the call returns.
 func (p *PrometheusReporter) Push(results []benchmark.ScenarioResult) error {
 	if p.pushURL == "" {
 		return nil
@@ -144,5 +161,6 @@ func (p *PrometheusReporter) Shutdown() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	// context expiry is the only error case; ignore it on best-effort shutdown
 	p.server.Shutdown(ctx) //nolint:errcheck
 }
