@@ -1,5 +1,5 @@
 # Build output
-plex-benchmarker
+/plex-benchmarker
 dist/
 
 # Go
