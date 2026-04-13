@@ -236,7 +236,7 @@ Key metric names:
 ## Distribution
 
 - **Binary:** built with `go build`, cross-compiled for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64.
-- **Docker:** single-stage `FROM scratch` image with the statically linked binary. No runtime dependencies.
+- **Docker:** base image to be decided after development. `FROM scratch` (statically linked, minimal) is the ideal target, but `FROM alpine` may be needed depending on runtime dependencies. This is an open question to revisit once the codebase is built.
 
 ---
 
