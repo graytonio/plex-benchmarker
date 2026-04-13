@@ -22,12 +22,15 @@ type StreamConfig struct {
 }
 
 // DirectPlayURL returns the URL to stream the file bytes for a direct play worker.
+// item must not be nil.
 func (c *Client) DirectPlayURL(item *MediaItem) string {
 	return fmt.Sprintf("%s/library/parts/%s/file", c.baseURL, item.PartID)
 }
 
 // TranscodePlaylistURL returns the URL for the HLS playlist that triggers a
 // server-side transcode. videoResolution is derived from item.Width.
+// cfg.Item must not be nil. The worker dispatches on cfg.Type before calling
+// this method — the URL builder itself does not read cfg.Type.
 func (c *Client) TranscodePlaylistURL(cfg StreamConfig) string {
 	res := "1920x1080"
 	if cfg.Item.Width >= 3840 {

@@ -32,8 +32,14 @@ func TestTranscodePlaylistURL_1080p(t *testing.T) {
 	if !strings.Contains(u, "directPlay=0") {
 		t.Errorf("missing directPlay=0 in URL: %s", u)
 	}
+	if !strings.Contains(u, "directStream=0") {
+		t.Errorf("missing directStream=0 in URL: %s", u)
+	}
 	if !strings.Contains(u, "X-Plex-Session-Identifier=sess1") {
 		t.Errorf("missing session ID in URL: %s", u)
+	}
+	if !strings.Contains(u, "X-Plex-Client-Identifier=client1") {
+		t.Errorf("missing client ID in URL: %s", u)
 	}
 }
 
