@@ -61,3 +61,13 @@ http://192.168.1.100:32400/video/:/transcode/universal/segment/0.ts`
 		t.Errorf("absolute URL was rewritten: %q", p.Segments[0])
 	}
 }
+
+func TestParsePlaylist_FallbackDuration(t *testing.T) {
+	p, err := plex.ParsePlaylist(strings.NewReader("#EXTM3U\n"), "http://h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TargetDuration != 4*time.Second {
+		t.Errorf("expected 4s fallback, got %v", p.TargetDuration)
+	}
+}

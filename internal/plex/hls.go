@@ -18,6 +18,7 @@ type Playlist struct {
 // ParsePlaylist parses a minimal HLS media playlist from r.
 // Relative segment URLs are resolved against baseURL.
 func ParsePlaylist(r io.Reader, baseURL string) (*Playlist, error) {
+	baseURL = strings.TrimRight(baseURL, "/")
 	p := &Playlist{}
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
