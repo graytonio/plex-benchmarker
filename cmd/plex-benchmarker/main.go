@@ -44,10 +44,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("create log file: %v", err)
 		}
-		defer f.Close()
 		al := logger.NewAsyncLogger(f, 1000)
 		runLog = al
-		closeLog = al.Close
+		closeLog = func() {
+			al.Close() // flush all buffered events
+			f.Close()  // then close the file descriptor
+		}
 	} else if *jsonOutput {
 		al := logger.NewAsyncLogger(os.Stdout, 1000)
 		runLog = al
