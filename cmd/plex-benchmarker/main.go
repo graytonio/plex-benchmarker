@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/graytonw/plex-benchmarker/internal/benchmark"
+	"github.com/graytonw/plex-benchmarker/internal/logger"
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 	"github.com/graytonw/plex-benchmarker/internal/reporter"
 )
@@ -55,7 +56,7 @@ func main() {
 		RampInterval:    *rampInterval,
 		StabilityWindow: *stabilityWindow,
 		MaxStreams:      *maxStreams,
-	})
+	}, logger.Nop{})
 	orch.OnUpdate = func(res, st string, snaps []benchmark.MetricsSnapshot, maxStable int) {
 		dash.Update(res, st, snaps, maxStable)
 		if promReporter != nil {

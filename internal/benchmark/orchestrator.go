@@ -28,27 +28,40 @@ type ScenarioResult struct {
 type Orchestrator struct {
 	client *plex.Client
 	cfg    OrchestratorConfig
-	// OnUpdate is called every 500ms with the current snapshots and max stable count.
+	log    logger.Logger
+	// OnUpdate is called every ~500ms with the current snapshots and max stable count.
 	// Optional — leave nil to skip live updates.
 	OnUpdate func(resolution, streamType string, snapshots []MetricsSnapshot, maxStable int)
 }
 
 // NewOrchestrator creates an Orchestrator.
-func NewOrchestrator(client *plex.Client, cfg OrchestratorConfig) *Orchestrator {
-	return &Orchestrator{client: client, cfg: cfg}
+func NewOrchestrator(client *plex.Client, cfg OrchestratorConfig, log logger.Logger) *Orchestrator {
+	return &Orchestrator{client: client, cfg: cfg, log: log}
 }
 
 // RunScenario executes the ramp-up loop for a single resolution+type scenario.
 // It blocks until the scenario ends (limit found, MaxStreams reached, or ctx cancelled).
 func (o *Orchestrator) RunScenario(ctx context.Context, item *plex.MediaItem, streamType plex.StreamType) ScenarioResult {
+	startTime := time.Now()
 	resolution := "1080p"
 	if item.Width >= 3840 {
 		resolution = "4k"
 	}
 	typeStr := string(streamType)
 
+	o.log.Log(logger.Event{
+		Time:        time.Now(),
+		Type:        "scenario_start",
+		Resolution:  resolution,
+		StreamType:  typeStr,
+		Title:       item.Title,
+		BitrateKbps: item.Bitrate,
+		DurationMs:  item.Duration,
+	})
+
 	var workers []*Worker
 	maxStable := 0
+	reason := "interrupted"
 
 	defer func() {
 		for _, w := range workers {
@@ -56,14 +69,14 @@ func (o *Orchestrator) RunScenario(ctx context.Context, item *plex.MediaItem, st
 		}
 	}()
 
+loop:
 	for {
 		select {
 		case <-ctx.Done():
-			return o.buildResult(resolution, typeStr, maxStable, workers)
+			break loop
 		default:
 		}
 
-		// Launch the next worker.
 		id := len(workers) + 1
 		cfg := plex.StreamConfig{
 			Item:      item,
@@ -71,34 +84,48 @@ func (o *Orchestrator) RunScenario(ctx context.Context, item *plex.MediaItem, st
 			SessionID: uuid.New().String(),
 			ClientID:  uuid.New().String(),
 		}
-		w := NewWorker(id, o.client, cfg, logger.Nop{})
+		w := NewWorker(id, o.client, cfg, o.log)
 		w.Start()
 		workers = append(workers, w)
 
-		// Observe for the stability window.
+		o.log.Log(logger.Event{
+			Time:         time.Now(),
+			Type:         "worker_added",
+			WorkerID:     id,
+			TotalWorkers: len(workers),
+		})
+
 		stable := o.waitForStability(ctx, resolution, typeStr, workers, &maxStable)
 		if !stable {
-			// At least one stream degraded — record N-1 as the max stable count.
+			reason = "stability_failure"
 			if maxStable > len(workers)-1 {
 				maxStable = len(workers) - 1
 			}
-			break
+			break loop
 		}
 
 		maxStable = len(workers)
 
-		// Check the --streams cap.
 		if o.cfg.MaxStreams > 0 && len(workers) >= o.cfg.MaxStreams {
-			break
+			reason = "max_streams"
+			break loop
 		}
 
-		// Pause before adding the next stream.
 		select {
 		case <-time.After(o.cfg.RampInterval):
 		case <-ctx.Done():
-			return o.buildResult(resolution, typeStr, maxStable, workers)
+			break loop
 		}
 	}
+
+	elapsed := time.Since(startTime)
+	o.log.Log(logger.Event{
+		Time:            time.Now(),
+		Type:            "scenario_end",
+		Reason:          reason,
+		MaxStableStreams: &maxStable,
+		ElapsedMs:       elapsed.Milliseconds(),
+	})
 
 	return o.buildResult(resolution, typeStr, maxStable, workers)
 }
@@ -125,16 +152,20 @@ func (o *Orchestrator) waitForStability(
 	tick := time.NewTicker(tickInterval)
 	defer tick.Stop()
 
+	lastState := make(map[int]HealthState)
+
 	for {
 		select {
 		case <-deadline.C:
 			snaps := collectSnapshots(workers)
+			o.logHealthChanges(snaps, lastState)
 			if o.OnUpdate != nil {
 				o.OnUpdate(resolution, typeStr, snaps, *maxStable)
 			}
 			return true
 		case <-tick.C:
 			snaps := collectSnapshots(workers)
+			o.logHealthChanges(snaps, lastState)
 			if o.OnUpdate != nil {
 				o.OnUpdate(resolution, typeStr, snaps, *maxStable)
 			}
@@ -144,6 +175,21 @@ func (o *Orchestrator) waitForStability(
 		case <-ctx.Done():
 			return false
 		}
+	}
+}
+
+func (o *Orchestrator) logHealthChanges(snaps []MetricsSnapshot, lastState map[int]HealthState) {
+	for _, s := range snaps {
+		if prev, seen := lastState[s.StreamID]; seen && prev != s.State {
+			o.log.Log(logger.Event{
+				Time:     time.Now(),
+				Type:     "health_change",
+				WorkerID: s.StreamID,
+				From:     prev.String(),
+				To:       s.State.String(),
+			})
+		}
+		lastState[s.StreamID] = s.State
 	}
 }
 
