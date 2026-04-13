@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/graytonw/plex-benchmarker/internal/benchmark"
+	"github.com/graytonw/plex-benchmarker/internal/logger"
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 )
 
@@ -53,7 +55,7 @@ func TestWorker_Transcode_RecordsDeliveries(t *testing.T) {
 		ClientID:  "client-test",
 	}
 
-	w := benchmark.NewWorker(1, client, cfg)
+	w := benchmark.NewWorker(1, client, cfg, logger.Nop{})
 	w.Start()
 	// Let it run through the 3-segment playlist (1s each)
 	time.Sleep(500 * time.Millisecond)
@@ -89,7 +91,7 @@ func TestWorker_DirectPlay_RecordsDeliveries(t *testing.T) {
 		ClientID:  "client-test",
 	}
 
-	w := benchmark.NewWorker(2, client, cfg)
+	w := benchmark.NewWorker(2, client, cfg, logger.Nop{})
 	w.Start()
 	time.Sleep(600 * time.Millisecond)
 	w.Stop()
@@ -97,5 +99,77 @@ func TestWorker_DirectPlay_RecordsDeliveries(t *testing.T) {
 	snap := w.Metrics.Snapshot(2)
 	if snap.SegmentsRequested == 0 {
 		t.Error("expected at least one range request")
+	}
+}
+
+// capLog captures log events for test assertions.
+type capLog struct {
+	mu     sync.Mutex
+	events []logger.Event
+}
+
+func (c *capLog) Log(e logger.Event) {
+	c.mu.Lock()
+	c.events = append(c.events, e)
+	c.mu.Unlock()
+}
+
+func (c *capLog) ofType(typ string) []logger.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []logger.Event
+	for _, e := range c.events {
+		if e.Type == typ {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestWorker_Transcode_LogsRequestEvents(t *testing.T) {
+	srv := buildTranscodeServer(t)
+	defer srv.Close()
+
+	client := plex.NewClient(srv.Listener.Addr().String(), "")
+	cfg := plex.StreamConfig{
+		Item:      &plex.MediaItem{RatingKey: "1", Width: 1920},
+		Type:      plex.StreamTypeTranscode,
+		SessionID: "sess-log-test",
+		ClientID:  "client-log-test",
+	}
+
+	cl := &capLog{}
+	w := benchmark.NewWorker(1, client, cfg, cl)
+	w.Start()
+	time.Sleep(500 * time.Millisecond)
+	w.Stop()
+
+	events := cl.ofType("request")
+	if len(events) == 0 {
+		t.Fatal("expected at least one request log event")
+	}
+	for _, e := range events {
+		if e.WorkerID != 1 {
+			t.Errorf("expected worker_id 1, got %d", e.WorkerID)
+		}
+		if e.Outcome == "" {
+			t.Error("outcome must not be empty")
+		}
+	}
+	// Successful segments must have latency and delivery_ratio set.
+	var okCount int
+	for _, e := range events {
+		if e.Outcome == "ok" {
+			okCount++
+			if e.LatencyMs <= 0 {
+				t.Error("ok event must have latency_ms > 0")
+			}
+			if e.DeliveryRatio <= 0 {
+				t.Error("ok event must have delivery_ratio > 0")
+			}
+		}
+	}
+	if okCount == 0 {
+		t.Error("expected at least one ok request event")
 	}
 }

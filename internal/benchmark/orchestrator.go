@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/graytonw/plex-benchmarker/internal/logger"
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 )
 
@@ -70,7 +71,7 @@ func (o *Orchestrator) RunScenario(ctx context.Context, item *plex.MediaItem, st
 			SessionID: uuid.New().String(),
 			ClientID:  uuid.New().String(),
 		}
-		w := NewWorker(id, o.client, cfg)
+		w := NewWorker(id, o.client, cfg, logger.Nop{})
 		w.Start()
 		workers = append(workers, w)
 

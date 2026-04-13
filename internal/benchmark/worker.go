@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/graytonw/plex-benchmarker/internal/logger"
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 )
 
@@ -20,10 +21,11 @@ type Worker struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
+	log     logger.Logger
 }
 
 // NewWorker creates a Worker. Call Start to begin the stream goroutine.
-func NewWorker(id int, client *plex.Client, cfg plex.StreamConfig) *Worker {
+func NewWorker(id int, client *plex.Client, cfg plex.StreamConfig, log logger.Logger) *Worker {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Worker{
 		ID:      id,
@@ -33,6 +35,7 @@ func NewWorker(id int, client *plex.Client, cfg plex.StreamConfig) *Worker {
 		ctx:     ctx,
 		cancel:  cancel,
 		done:    make(chan struct{}),
+		log:     log,
 	}
 }
 
@@ -108,13 +111,31 @@ func (w *Worker) runTranscodeLoop() {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
+			isTimeout := errors.Is(err, context.DeadlineExceeded)
+			w.Metrics.RecordError(isTimeout)
+			outcome := "http_error"
+			if isTimeout {
+				outcome = "timeout"
+			}
+			w.log.Log(logger.Event{
+				Time:     time.Now(),
+				Type:     "request",
+				WorkerID: w.ID,
+				Outcome:  outcome,
+			})
 			continue
 		}
 
 		if segResp.StatusCode != http.StatusOK {
 			segResp.Body.Close()
 			w.Metrics.RecordError(false)
+			w.log.Log(logger.Event{
+				Time:       time.Now(),
+				Type:       "request",
+				WorkerID:   w.ID,
+				StatusCode: segResp.StatusCode,
+				Outcome:    "http_error",
+			})
 			continue
 		}
 
@@ -124,6 +145,15 @@ func (w *Worker) runTranscodeLoop() {
 		deliveryTime := time.Since(start)
 		ratio := playlist.TargetDuration.Seconds() / deliveryTime.Seconds()
 		w.Metrics.RecordDelivery(ratio, deliveryTime)
+		w.log.Log(logger.Event{
+			Time:          time.Now(),
+			Type:          "request",
+			WorkerID:      w.ID,
+			StatusCode:    http.StatusOK,
+			LatencyMs:     latencyMs(deliveryTime),
+			DeliveryRatio: ratio,
+			Outcome:       "ok",
+		})
 
 		// Wait the remainder of the segment duration to simulate real playback pace.
 		wait := playlist.TargetDuration - deliveryTime
@@ -184,13 +214,31 @@ func (w *Worker) runDirectLoop() {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
+			isTimeout := errors.Is(err, context.DeadlineExceeded)
+			w.Metrics.RecordError(isTimeout)
+			outcome := "http_error"
+			if isTimeout {
+				outcome = "timeout"
+			}
+			w.log.Log(logger.Event{
+				Time:     time.Now(),
+				Type:     "request",
+				WorkerID: w.ID,
+				Outcome:  outcome,
+			})
 			continue
 		}
 
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 			resp.Body.Close()
 			w.Metrics.RecordError(false)
+			w.log.Log(logger.Event{
+				Time:       time.Now(),
+				Type:       "request",
+				WorkerID:   w.ID,
+				StatusCode: resp.StatusCode,
+				Outcome:    "http_error",
+			})
 			continue
 		}
 
@@ -200,6 +248,15 @@ func (w *Worker) runDirectLoop() {
 
 		ratio := segmentDuration.Seconds() / deliveryTime.Seconds()
 		w.Metrics.RecordDelivery(ratio, deliveryTime)
+		w.log.Log(logger.Event{
+			Time:          time.Now(),
+			Type:          "request",
+			WorkerID:      w.ID,
+			StatusCode:    resp.StatusCode,
+			LatencyMs:     latencyMs(deliveryTime),
+			DeliveryRatio: ratio,
+			Outcome:       "ok",
+		})
 
 		offset += n
 
@@ -214,6 +271,16 @@ func (w *Worker) runDirectLoop() {
 			}
 		}
 	}
+}
+
+// latencyMs returns d in milliseconds, floored to 1 to avoid reporting 0
+// for sub-millisecond loopback responses in tests and fast local servers.
+func latencyMs(d time.Duration) int64 {
+	ms := d.Milliseconds()
+	if ms < 1 {
+		return 1
+	}
+	return ms
 }
 
 // deleteTranscodeSession sends the teardown DELETE to Plex. Errors are ignored.
