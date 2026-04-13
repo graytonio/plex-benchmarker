@@ -30,10 +30,28 @@ func main() {
 	outputFile := flag.String("output", "", "Write JSON report to file (implies --json)")
 	metricsPort := flag.Int("metrics-port", 0, "Expose Prometheus /metrics on this port")
 	pushgateway := flag.String("pushgateway", "", "Push metrics to this Pushgateway address on exit")
+	logFile := flag.String("log-file", "", "Write structured NDJSON run log to this file")
 	flag.Parse()
 
 	if *outputFile != "" {
 		*jsonOutput = true
+	}
+
+	var runLog logger.Logger = logger.Nop{}
+	var closeLog func()
+	if *logFile != "" {
+		f, err := os.Create(*logFile)
+		if err != nil {
+			log.Fatalf("create log file: %v", err)
+		}
+		defer f.Close()
+		al := logger.NewAsyncLogger(f, 1000)
+		runLog = al
+		closeLog = al.Close
+	} else if *jsonOutput {
+		al := logger.NewAsyncLogger(os.Stdout, 1000)
+		runLog = al
+		closeLog = al.Close
 	}
 
 	client := plex.NewClient(*host, *token)
@@ -56,7 +74,7 @@ func main() {
 		RampInterval:    *rampInterval,
 		StabilityWindow: *stabilityWindow,
 		MaxStreams:      *maxStreams,
-	}, logger.Nop{})
+	}, runLog)
 	orch.OnUpdate = func(res, st string, snaps []benchmark.MetricsSnapshot, maxStable int) {
 		dash.Update(res, st, snaps, maxStable)
 		if promReporter != nil {
@@ -92,6 +110,12 @@ func main() {
 
 done:
 	dash.PrintSummary(results)
+
+	// Flush log events before the final JSON report so NDJSON consumers see
+	// events before the summary object.
+	if closeLog != nil {
+		closeLog()
+	}
 
 	if promReporter != nil && *pushgateway != "" {
 		if err := promReporter.Push(results); err != nil {
