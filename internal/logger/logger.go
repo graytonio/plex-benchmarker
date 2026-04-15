@@ -26,11 +26,15 @@ type Event struct {
 	WorkerID     int `json:"worker_id,omitempty"`
 	TotalWorkers int `json:"total_workers,omitempty"`
 
+	// transcode_poll
+	SegmentCount int `json:"segment_count,omitempty"`
+
 	// request
 	StatusCode    int     `json:"status_code,omitempty"`
 	LatencyMs     int64   `json:"latency_ms,omitempty"`
 	DeliveryRatio float64 `json:"delivery_ratio,omitempty"`
 	Outcome       string  `json:"outcome,omitempty"`
+	ErrorBody     string  `json:"error_body,omitempty"` // first 512 bytes of non-200 response bodies
 
 	// health_change
 	From string `json:"from,omitempty"`

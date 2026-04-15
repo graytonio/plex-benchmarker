@@ -111,6 +111,40 @@ func TestGetMediaByKey(t *testing.T) {
 	}
 }
 
+// TestFindMedia_MediaLevelDimensions verifies that width/height on the <Media>
+// element (as returned by Plex bulk library listings) are used when <Stream>
+// sub-elements are absent.
+func TestFindMedia_MediaLevelDimensions(t *testing.T) {
+	const bulkItemsXML = `<?xml version="1.0" encoding="UTF-8"?>
+<MediaContainer size="1">
+  <Video title="HD Movie" ratingKey="20" duration="5400000">
+    <Media bitrate="12000" width="1920" height="1080">
+      <Part id="200"/>
+    </Media>
+  </Video>
+</MediaContainer>`
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/library/sections", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(sectionsXML))
+	})
+	mux.HandleFunc("/library/sections/1/all", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(bulkItemsXML))
+	})
+	_, client := newTestServer(t, mux)
+
+	item, err := client.FindMedia("1080p")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if item.RatingKey != "20" {
+		t.Errorf("expected ratingKey 20, got %s", item.RatingKey)
+	}
+	if item.Width != 1920 {
+		t.Errorf("expected width 1920, got %d", item.Width)
+	}
+}
+
 func TestGetMediaByKey_EmptyContainer(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/library/metadata/99", func(w http.ResponseWriter, r *http.Request) {

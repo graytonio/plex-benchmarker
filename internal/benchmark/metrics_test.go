@@ -9,7 +9,7 @@ import (
 )
 
 func TestHealthState_StableAfterGoodDeliveries(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
 	for i := 0; i < 5; i++ {
 		m.RecordDelivery(1.2, 200*time.Millisecond) // ratio > 0.9
 	}
@@ -20,7 +20,7 @@ func TestHealthState_StableAfterGoodDeliveries(t *testing.T) {
 }
 
 func TestHealthState_DegradedWhenDeliverySlows(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
 	for i := 0; i < 5; i++ {
 		m.RecordDelivery(0.7, 800*time.Millisecond) // 0.5 <= ratio < 0.9
 	}
@@ -31,7 +31,7 @@ func TestHealthState_DegradedWhenDeliverySlows(t *testing.T) {
 }
 
 func TestHealthState_FailedOnHTTPError(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
 	m.RecordError(false)
 	snap := m.Snapshot(1)
 	if snap.State != benchmark.HealthFailed {
@@ -40,7 +40,7 @@ func TestHealthState_FailedOnHTTPError(t *testing.T) {
 }
 
 func TestHealthState_FailedWhenDeliveryVeryLow(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
 	for i := 0; i < 5; i++ {
 		m.RecordDelivery(0.3, 2000*time.Millisecond) // ratio < 0.5
 	}
@@ -51,9 +51,12 @@ func TestHealthState_FailedWhenDeliveryVeryLow(t *testing.T) {
 }
 
 func TestMetricsSnapshot_Counts(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
+	m.RecordStarted()
 	m.RecordDelivery(1.0, 100*time.Millisecond)
+	m.RecordStarted()
 	m.RecordDelivery(1.0, 200*time.Millisecond)
+	m.RecordStarted()
 	m.RecordError(true)
 	snap := m.Snapshot(5)
 	if snap.StreamID != 5 {
@@ -71,7 +74,7 @@ func TestMetricsSnapshot_Counts(t *testing.T) {
 }
 
 func TestHealthState_FailedLatches(t *testing.T) {
-	m := benchmark.NewStreamMetrics()
+	m := benchmark.NewStreamMetrics(0)
 	m.RecordError(false)
 	for i := 0; i < 15; i++ {
 		m.RecordDelivery(1.2, 100*time.Millisecond)

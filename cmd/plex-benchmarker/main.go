@@ -24,6 +24,8 @@ func main() {
 	maxStreams := flag.Int("streams", 0, "Stop once N streams are stable (0 = ramp until failure)")
 	rampInterval := flag.Duration("ramp-interval", 10*time.Second, "Delay between adding streams")
 	stabilityWindow := flag.Duration("stability-window", 30*time.Second, "How long streams must be healthy")
+	startupGrace    := flag.Duration("startup-grace", 5*time.Second, "How long to allow a new stream to make its first request before failing it")
+	transcodeWarmup := flag.Int("transcode-warmup", 8, "Number of initial transcode segments excluded from health checks (covers transcoder startup)")
 	media1080p := flag.String("media-1080p", "", "Plex rating key override for 1080p test media")
 	media4k := flag.String("media-4k", "", "Plex rating key override for 4K test media")
 	jsonOutput := flag.Bool("json", false, "Print JSON report to stdout on exit")
@@ -76,6 +78,8 @@ func main() {
 		RampInterval:    *rampInterval,
 		StabilityWindow: *stabilityWindow,
 		MaxStreams:      *maxStreams,
+		StartupGrace:    *startupGrace,
+		TranscodeWarmup: *transcodeWarmup,
 	}, runLog)
 	orch.OnUpdate = func(res, st string, snaps []benchmark.MetricsSnapshot, maxStable int) {
 		dash.Update(res, st, snaps, maxStable)

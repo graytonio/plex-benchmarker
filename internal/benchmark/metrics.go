@@ -45,6 +45,7 @@ type MetricsSnapshot struct {
 	LatencyP95Ms      int64       `json:"latency_p95_ms"`
 	HTTPErrors        int64       `json:"http_errors"`
 	Timeouts          int64       `json:"timeouts"`
+	StartedAt         time.Time   `json:"-"` // used for startup grace period, not serialized
 }
 
 // rollingWindow is how many recent delivery samples to consider for health state.
@@ -57,6 +58,8 @@ const latencyWindow = 1000
 // All methods are safe for concurrent use.
 type StreamMetrics struct {
 	mu                sync.RWMutex
+	startedAt         time.Time
+	warmupSegments    int64 // number of initial deliveries to exclude from health checks
 	segmentsRequested int64
 	segmentsReceived  int64
 	httpErrors        int64
@@ -66,8 +69,32 @@ type StreamMetrics struct {
 	state             HealthState
 }
 
-func NewStreamMetrics() *StreamMetrics {
-	return &StreamMetrics{}
+// NewStreamMetrics creates a StreamMetrics. warmupSegments deliveries are
+// excluded from the health rolling window so that slow transcode startup
+// ratios do not immediately trip health checks.
+func NewStreamMetrics(warmupSegments int) *StreamMetrics {
+	return &StreamMetrics{
+		startedAt:      time.Now(),
+		warmupSegments: int64(warmupSegments),
+	}
+}
+
+// Heartbeat resets the startup grace clock. Call when the worker is actively
+// making requests but has not yet received a segment (e.g. during HLS
+// playlist polling while the transcoder is starting up).
+func (m *StreamMetrics) Heartbeat() {
+	m.mu.Lock()
+	m.startedAt = time.Now()
+	m.mu.Unlock()
+}
+
+// RecordStarted marks a segment request as dispatched. Call this immediately
+// before issuing the HTTP request so the startup grace does not expire while
+// waiting for a slow first response (e.g. transcode startup latency).
+func (m *StreamMetrics) RecordStarted() {
+	m.mu.Lock()
+	m.segmentsRequested++
+	m.mu.Unlock()
 }
 
 // RecordDelivery records a successful segment delivery.
@@ -75,11 +102,14 @@ func NewStreamMetrics() *StreamMetrics {
 func (m *StreamMetrics) RecordDelivery(ratio float64, latency time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.segmentsRequested++
 	m.segmentsReceived++
-	m.deliveryRatios = append(m.deliveryRatios, ratio)
-	if len(m.deliveryRatios) > rollingWindow {
-		m.deliveryRatios = m.deliveryRatios[len(m.deliveryRatios)-rollingWindow:]
+	// Only feed the health rolling window after the warmup period so that
+	// slow transcode startup ratios do not pollute health checks.
+	if m.segmentsReceived > m.warmupSegments {
+		m.deliveryRatios = append(m.deliveryRatios, ratio)
+		if len(m.deliveryRatios) > rollingWindow {
+			m.deliveryRatios = m.deliveryRatios[len(m.deliveryRatios)-rollingWindow:]
+		}
 	}
 	m.latencies = append(m.latencies, latency)
 	if len(m.latencies) > latencyWindow {
@@ -93,7 +123,6 @@ func (m *StreamMetrics) RecordDelivery(ratio float64, latency time.Duration) {
 func (m *StreamMetrics) RecordError(isTimeout bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.segmentsRequested++
 	if isTimeout {
 		m.timeouts++
 	} else {
@@ -114,6 +143,7 @@ func (m *StreamMetrics) Snapshot(id int) MetricsSnapshot {
 		SegmentsReceived:  m.segmentsReceived,
 		HTTPErrors:        m.httpErrors,
 		Timeouts:          m.timeouts,
+		StartedAt:         m.startedAt,
 	}
 	if len(m.deliveryRatios) > 0 {
 		sum := 0.0

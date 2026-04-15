@@ -2,7 +2,6 @@ package benchmark_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -14,21 +13,30 @@ import (
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 )
 
-// fastTranscodeServer serves a 20-segment HLS playlist with 100ms target duration
+// fastDASHServer serves a 20-segment DASH MPD with 100 ms target duration
 // so tests can run quickly with a short stability window.
-func fastTranscodeServer(t *testing.T) *httptest.Server {
+func fastDASHServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/video/:/transcode/universal/start.m3u8", func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		pl := fmt.Sprintf("#EXTM3U\n#EXT-X-TARGETDURATION:1\n")
-		for i := 0; i < 20; i++ {
-			pl += fmt.Sprintf("#EXTINF:0.1,\nhttp://%s/seg/%d.ts\n", host, i)
-		}
-		pl += "#EXT-X-ENDLIST\n"
-		w.Write([]byte(pl))
+	// 20 segments × 100 ms = 2 s total presentation duration
+	const mpd = `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
+		`<MPD mediaPresentationDuration="PT2S">` + "\n" +
+		`  <Period>` + "\n" +
+		`    <AdaptationSet>` + "\n" +
+		`      <SegmentTemplate timescale="10" duration="1" media="seg/$Number$.m4s" startNumber="0"/>` + "\n" +
+		`      <Representation id="0" mimeType="video/mp4"/>` + "\n" +
+		`    </AdaptationSet>` + "\n" +
+		`  </Period>` + "\n" +
+		`</MPD>` + "\n"
+
+	mux.HandleFunc("/video/:/transcode/universal/start.mpd", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		w.Write([]byte(mpd))
 	})
-	mux.HandleFunc("/seg/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/video/:/transcode/universal/decision", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/video/:/transcode/universal/seg/", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("data"))
 	})
 	mux.HandleFunc("/video/:/transcode/universal/session", func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +46,7 @@ func fastTranscodeServer(t *testing.T) *httptest.Server {
 }
 
 func TestOrchestrator_ReachesMaxStreams(t *testing.T) {
-	srv := fastTranscodeServer(t)
+	srv := fastDASHServer(t)
 	defer srv.Close()
 
 	client := plex.NewClient(srv.Listener.Addr().String(), "")
@@ -60,7 +68,7 @@ func TestOrchestrator_ReachesMaxStreams(t *testing.T) {
 }
 
 func TestOrchestrator_OnUpdate_Called(t *testing.T) {
-	srv := fastTranscodeServer(t)
+	srv := fastDASHServer(t)
 	defer srv.Close()
 
 	client := plex.NewClient(srv.Listener.Addr().String(), "")
@@ -107,7 +115,7 @@ func (c *orchCapLog) ofType(typ string) []logger.Event {
 }
 
 func TestOrchestrator_LogsScenarioEvents(t *testing.T) {
-	srv := fastTranscodeServer(t)
+	srv := fastDASHServer(t)
 	defer srv.Close()
 
 	client := plex.NewClient(srv.Listener.Addr().String(), "")

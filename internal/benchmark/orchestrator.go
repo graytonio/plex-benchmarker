@@ -14,6 +14,8 @@ type OrchestratorConfig struct {
 	RampInterval    time.Duration // pause between adding streams
 	StabilityWindow time.Duration // how long all streams must be healthy
 	MaxStreams       int          // 0 = ramp until failure
+	StartupGrace    time.Duration // how long to wait before penalising a worker with no requests yet
+	TranscodeWarmup int          // initial segments excluded from health checks for transcode workers
 }
 
 // ScenarioResult captures the outcome of a single benchmark scenario.
@@ -26,9 +28,10 @@ type ScenarioResult struct {
 
 // Orchestrator manages the ramp-up loop for a single scenario.
 type Orchestrator struct {
-	client *plex.Client
-	cfg    OrchestratorConfig
-	log    logger.Logger
+	client   *plex.Client
+	cfg      OrchestratorConfig
+	log      logger.Logger
+	clientID string // shared across all workers; matches browser behaviour where all tabs share one X-Plex-Client-Identifier
 	// OnUpdate is called every ~500ms with the current snapshots and max stable count.
 	// Optional — leave nil to skip live updates.
 	OnUpdate func(resolution, streamType string, snapshots []MetricsSnapshot, maxStable int)
@@ -36,7 +39,7 @@ type Orchestrator struct {
 
 // NewOrchestrator creates an Orchestrator.
 func NewOrchestrator(client *plex.Client, cfg OrchestratorConfig, log logger.Logger) *Orchestrator {
-	return &Orchestrator{client: client, cfg: cfg, log: log}
+	return &Orchestrator{client: client, cfg: cfg, log: log, clientID: uuid.New().String()}
 }
 
 // RunScenario executes the ramp-up loop for a single resolution+type scenario.
@@ -79,12 +82,18 @@ loop:
 
 		id := len(workers) + 1
 		cfg := plex.StreamConfig{
-			Item:      item,
-			Type:      streamType,
-			SessionID: uuid.New().String(),
-			ClientID:  uuid.New().String(),
+			Item:              item,
+			Type:              streamType,
+			SessionID:         uuid.New().String(),
+			ClientID:          o.clientID,
+			SessionIdentifier: uuid.New().String(),
+			PlaybackSessionID: uuid.New().String(),
 		}
-		w := NewWorker(id, o.client, cfg, o.log)
+		warmup := 0
+		if streamType == plex.StreamTypeTranscode {
+			warmup = o.cfg.TranscodeWarmup
+		}
+		w := NewWorker(id, o.client, cfg, warmup, o.log)
 		w.Start()
 		workers = append(workers, w)
 
@@ -172,7 +181,7 @@ func (o *Orchestrator) waitForStability(
 			if o.OnUpdate != nil {
 				o.OnUpdate(resolution, typeStr, snaps, *maxStable)
 			}
-			if anyUnhealthy(snaps) {
+			if anyUnhealthy(snaps, o.cfg.StartupGrace) {
 				return false
 			}
 		case <-ctx.Done():
@@ -204,13 +213,15 @@ func collectSnapshots(workers []*Worker) []MetricsSnapshot {
 	return snaps
 }
 
-func anyUnhealthy(snaps []MetricsSnapshot) bool {
+func anyUnhealthy(snaps []MetricsSnapshot, grace time.Duration) bool {
+	now := time.Now()
 	for _, s := range snaps {
 		if s.State != HealthStable {
 			return true
 		}
-		// A worker with no activity yet is not proven stable.
-		if s.SegmentsRequested == 0 {
+		// A worker with no activity yet is not proven stable — unless it is still
+		// within the startup grace period, where slow first-chunk latency is expected.
+		if s.SegmentsRequested == 0 && now.Sub(s.StartedAt) >= grace {
 			return true
 		}
 	}

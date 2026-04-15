@@ -31,6 +31,15 @@ GOOS=darwin  GOARCH=arm64  go build -trimpath -ldflags='-s -w' -o dist/plex-benc
 GOOS=windows GOARCH=amd64  go build -trimpath -ldflags='-s -w' -o dist/plex-benchmarker-windows-amd64.exe ./cmd/plex-benchmarker/
 """
 
+[tasks.run]
+description = "Build and run the binary; logs written to plex-benchmarker.log (pass flags after --)"
+depends = ["build"]
+run = "./plex-benchmarker --log-file plex-benchmarker.log"
+
+[tasks.run-docker]
+description = "Run via Docker; structured logs stream to stdout as NDJSON (pass flags after --)"
+run = "docker run --rm -it plex-benchmarker:${VERSION} --json"
+
 [tasks.clean]
 description = "Remove build artifacts"
 run = "rm -f plex-benchmarker && rm -rf dist/"

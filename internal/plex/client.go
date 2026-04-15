@@ -41,9 +41,6 @@ func (c *Client) Get(path string, params url.Values) (*http.Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	if c.token != "" {
-		req.Header.Set("X-Plex-Token", c.token)
-	}
 	return c.Do(req)
 }
 
@@ -57,6 +54,13 @@ func (c *Client) GetURL(rawURL string) (*http.Response, error) {
 }
 
 // Do executes an http.Request through the client's transport.
+// The Plex auth token is added as a header if present, so callers that
+// build requests manually (e.g. worker streaming loops) are authenticated
+// without having to know about the token themselves.
 func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	if c.token != "" {
+		req.Header.Set("X-Plex-Token", c.token)
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 	return c.httpClient.Do(req)
 }

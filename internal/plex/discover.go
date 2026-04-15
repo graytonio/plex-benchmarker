@@ -113,6 +113,8 @@ type xmlPart struct {
 
 type xmlMedia struct {
 	Bitrate int       `xml:"bitrate,attr"`
+	Width   int       `xml:"width,attr"`
+	Height  int       `xml:"height,attr"`
 	Parts   []xmlPart `xml:"Part"`
 }
 
@@ -182,11 +184,16 @@ func videoToItem(v xmlVideo) *MediaItem {
 	m := v.Media[0]
 	p := m.Parts[0]
 
-	width, height := 0, 0
-	for _, s := range p.Streams {
-		if s.StreamType == plexStreamTypeVideo {
-			width, height = s.Width, s.Height
-			break
+	// Bulk library listings expose dimensions on the Media element.
+	// Individual metadata fetches (GetMediaByKey) include them on Part/Stream.
+	// Prefer Media-level; fall back to Stream-level.
+	width, height := m.Width, m.Height
+	if width == 0 {
+		for _, s := range p.Streams {
+			if s.StreamType == plexStreamTypeVideo {
+				width, height = s.Width, s.Height
+				break
+			}
 		}
 	}
 	if width == 0 {

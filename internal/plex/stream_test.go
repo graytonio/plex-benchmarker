@@ -17,7 +17,7 @@ func TestDirectPlayURL(t *testing.T) {
 	}
 }
 
-func TestTranscodePlaylistURL_1080p(t *testing.T) {
+func TestTranscodeDASHManifestURL_params(t *testing.T) {
 	client := plex.NewClient("192.168.1.100:32400", "")
 	cfg := plex.StreamConfig{
 		Item:      &plex.MediaItem{RatingKey: "42", Width: 1920},
@@ -25,34 +25,38 @@ func TestTranscodePlaylistURL_1080p(t *testing.T) {
 		SessionID: "sess1",
 		ClientID:  "client1",
 	}
-	u := client.TranscodePlaylistURL(cfg)
-	if !strings.Contains(u, "videoResolution=1920x1080") {
-		t.Errorf("missing 1080p resolution in URL: %s", u)
+	u := client.TranscodeDASHManifestURL(cfg)
+	checks := map[string]string{
+		"protocol=dash":                    "protocol",
+		"directPlay=0":                     "directPlay",
+		"directStream=1":                   "directStream",
+		"directStreamAudio=0":              "directStreamAudio",
+		"session=sess1":                    "session",
+		"X-Plex-Client-Identifier=client1": "X-Plex-Client-Identifier",
+		"start.mpd":                        "endpoint",
 	}
-	if !strings.Contains(u, "directPlay=0") {
-		t.Errorf("missing directPlay=0 in URL: %s", u)
-	}
-	if !strings.Contains(u, "directStream=0") {
-		t.Errorf("missing directStream=0 in URL: %s", u)
-	}
-	if !strings.Contains(u, "X-Plex-Session-Identifier=sess1") {
-		t.Errorf("missing session ID in URL: %s", u)
-	}
-	if !strings.Contains(u, "X-Plex-Client-Identifier=client1") {
-		t.Errorf("missing client ID in URL: %s", u)
+	for substr, label := range checks {
+		if !strings.Contains(u, substr) {
+			t.Errorf("missing %s (%q) in URL: %s", label, substr, u)
+		}
 	}
 }
 
-func TestTranscodePlaylistURL_4k(t *testing.T) {
+func TestTranscodeDASHManifestURL_sessionIdentifiers(t *testing.T) {
 	client := plex.NewClient("192.168.1.100:32400", "")
 	cfg := plex.StreamConfig{
-		Item:      &plex.MediaItem{RatingKey: "42", Width: 3840},
-		Type:      plex.StreamTypeTranscode,
-		SessionID: "sess1",
-		ClientID:  "client1",
+		Item:              &plex.MediaItem{RatingKey: "42", Width: 1920},
+		Type:              plex.StreamTypeTranscode,
+		SessionID:         "sess1",
+		ClientID:          "client1",
+		SessionIdentifier: "sessid1",
+		PlaybackSessionID: "pbsess1",
 	}
-	u := client.TranscodePlaylistURL(cfg)
-	if !strings.Contains(u, "videoResolution=3840x2160") {
-		t.Errorf("missing 4K resolution in URL: %s", u)
+	u := client.TranscodeDASHManifestURL(cfg)
+	if !strings.Contains(u, "X-Plex-Session-Identifier=sessid1") {
+		t.Errorf("missing X-Plex-Session-Identifier in URL: %s", u)
+	}
+	if !strings.Contains(u, "X-Plex-Playback-Session-Id=pbsess1") {
+		t.Errorf("missing X-Plex-Playback-Session-Id in URL: %s", u)
 	}
 }

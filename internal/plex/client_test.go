@@ -81,6 +81,26 @@ func TestClientGet_WithQueryParams(t *testing.T) {
 	resp.Body.Close()
 }
 
+// TestClientDo_TokenApplied verifies that Do adds the auth token even when
+// the caller builds the request manually (the path taken by worker streaming loops).
+func TestClientDo_TokenApplied(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Plex-Token"); got != "mytoken" {
+			t.Errorf("expected X-Plex-Token: mytoken, got %q", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := plex.NewClient(srv.Listener.Addr().String(), "mytoken")
+	req, _ := http.NewRequest(http.MethodGet, "http://"+srv.Listener.Addr().String()+"/library/sections", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	resp.Body.Close()
+}
+
 func TestClientGetURL(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("segment data"))

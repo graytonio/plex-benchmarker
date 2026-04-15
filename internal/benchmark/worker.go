@@ -25,11 +25,12 @@ type Worker struct {
 }
 
 // NewWorker creates a Worker. Call Start to begin the stream goroutine.
-func NewWorker(id int, client *plex.Client, cfg plex.StreamConfig, log logger.Logger) *Worker {
+// warmupSegments initial deliveries are excluded from health checks.
+func NewWorker(id int, client *plex.Client, cfg plex.StreamConfig, warmupSegments int, log logger.Logger) *Worker {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Worker{
 		ID:      id,
-		Metrics: NewStreamMetrics(),
+		Metrics: NewStreamMetrics(warmupSegments),
 		client:  client,
 		cfg:     cfg,
 		ctx:     ctx,
@@ -59,113 +60,166 @@ func (w *Worker) Stop() {
 
 func (w *Worker) run() {
 	if w.cfg.Type == plex.StreamTypeTranscode {
-		w.runTranscodeLoop()
+		w.runDASHLoop()
 	} else {
 		w.runDirectLoop()
 	}
 }
 
-// runTranscodeLoop fetches the HLS playlist then requests segments at real-time pace.
-func (w *Worker) runTranscodeLoop() {
-	playlistURL := w.client.TranscodePlaylistURL(w.cfg)
-
-	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, playlistURL, nil)
+// fetchManifest fetches and parses a DASH MPD from manifestURL. Returns nil on
+// non-200 or parse error, recording the failure in Metrics.
+func (w *Worker) fetchManifest(manifestURL string) *plex.DASHManifest {
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, manifestURL, nil)
 	if err != nil {
-		return
+		return nil
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			w.Metrics.RecordError(errors.Is(err, context.DeadlineExceeded))
-		}
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		w.Metrics.RecordError(false)
-		return
-	}
-
-	playlist, err := plex.ParsePlaylist(resp.Body, w.client.BaseURL())
-	if err != nil {
-		w.Metrics.RecordError(false)
-		return
-	}
-
-	for _, segURL := range playlist.Segments {
-		select {
-		case <-w.ctx.Done():
-			return
-		default:
-		}
-
-		segReq, err := http.NewRequestWithContext(w.ctx, http.MethodGet, segURL, nil)
-		if err != nil {
-			return
-		}
-
-		start := time.Now()
-		segResp, err := w.client.Do(segReq)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return
-			}
-			isTimeout := errors.Is(err, context.DeadlineExceeded)
-			w.Metrics.RecordError(isTimeout)
-			outcome := "http_error"
-			if isTimeout {
-				outcome = "timeout"
-			}
 			w.log.Log(logger.Event{
 				Time:     time.Now(),
 				Type:     "request",
 				WorkerID: w.ID,
-				Outcome:  outcome,
+				Outcome:  "manifest_fetch_error",
 			})
-			continue
 		}
+		return nil
+	}
+	defer resp.Body.Close()
 
-		if segResp.StatusCode != http.StatusOK {
-			segResp.Body.Close()
-			w.Metrics.RecordError(false)
-			w.log.Log(logger.Event{
-				Time:       time.Now(),
-				Type:       "request",
-				WorkerID:   w.ID,
-				StatusCode: segResp.StatusCode,
-				Outcome:    "http_error",
-			})
-			continue
-		}
-
-		io.Copy(io.Discard, segResp.Body)
-		segResp.Body.Close()
-
-		deliveryTime := time.Since(start)
-		ratio := playlist.TargetDuration.Seconds() / deliveryTime.Seconds()
-		w.Metrics.RecordDelivery(ratio, deliveryTime)
+	if resp.StatusCode != http.StatusOK {
+		body := make([]byte, 512)
+		n, _ := resp.Body.Read(body)
+		resp.Body.Close()
+		w.Metrics.RecordError(false)
 		w.log.Log(logger.Event{
-			Time:          time.Now(),
-			Type:          "request",
-			WorkerID:      w.ID,
-			StatusCode:    http.StatusOK,
-			LatencyMs:     deliveryTime.Milliseconds(),
-			DeliveryRatio: ratio,
-			Outcome:       "ok",
+			Time:       time.Now(),
+			Type:       "request",
+			WorkerID:   w.ID,
+			StatusCode: resp.StatusCode,
+			Outcome:    "manifest_non_200",
+			ErrorBody:  string(body[:n]),
 		})
+		return nil
+	}
 
-		// Wait the remainder of the segment duration to simulate real playback pace.
-		wait := playlist.TargetDuration - deliveryTime
-		if wait > 0 {
-			timer := time.NewTimer(wait)
+	manifest, err := plex.ParseDASHManifest(resp.Body, manifestURL)
+	if err != nil {
+		w.Metrics.RecordError(false)
+		w.log.Log(logger.Event{
+			Time:     time.Now(),
+			Type:     "request",
+			WorkerID: w.ID,
+			Outcome:  "manifest_parse_error",
+		})
+		return nil
+	}
+	// Successful manifest fetch — reset the startup grace clock so the
+	// orchestrator doesn't declare the worker unhealthy while the transcoder
+	// is still starting up and generating its first segments.
+	w.Metrics.Heartbeat()
+	return manifest
+}
+
+// runDASHLoop starts an MPEG-DASH transcode session and streams .m4s segments
+// at real-time pace. It fetches the MPD manifest once, then iterates through
+// each numbered segment in order, looping back to 0 after the last one.
+func (w *Worker) runDASHLoop() {
+	w.callDecision()
+
+	manifestURL := w.client.TranscodeDASHManifestURL(w.cfg)
+	manifest := w.fetchManifest(manifestURL)
+	if manifest == nil {
+		return
+	}
+
+	w.log.Log(logger.Event{
+		Time:         time.Now(),
+		Type:         "transcode_poll",
+		WorkerID:     w.ID,
+		SegmentCount: manifest.TotalSegments,
+		Outcome:      "manifest_ready",
+	})
+
+	for {
+		for n := 0; n < manifest.TotalSegments; n++ {
 			select {
-			case <-timer.C:
 			case <-w.ctx.Done():
-				timer.Stop()
+				return
+			default:
+			}
+
+			segURL := manifest.SegmentURL(n)
+			segReq, err := http.NewRequestWithContext(w.ctx, http.MethodGet, segURL, nil)
+			if err != nil {
 				return
 			}
+
+			w.Metrics.RecordStarted()
+			start := time.Now()
+			segResp, err := w.client.Do(segReq)
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return
+				}
+				isTimeout := errors.Is(err, context.DeadlineExceeded)
+				w.Metrics.RecordError(isTimeout)
+				outcome := "http_error"
+				if isTimeout {
+					outcome = "timeout"
+				}
+				w.log.Log(logger.Event{
+					Time:     time.Now(),
+					Type:     "request",
+					WorkerID: w.ID,
+					Outcome:  outcome,
+				})
+				continue
+			}
+
+			if segResp.StatusCode != http.StatusOK {
+				segResp.Body.Close()
+				w.Metrics.RecordError(false)
+				w.log.Log(logger.Event{
+					Time:       time.Now(),
+					Type:       "request",
+					WorkerID:   w.ID,
+					StatusCode: segResp.StatusCode,
+					Outcome:    "http_error",
+				})
+				continue
+			}
+
+			io.Copy(io.Discard, segResp.Body)
+			segResp.Body.Close()
+
+			deliveryTime := time.Since(start)
+			ratio := manifest.SegmentDuration.Seconds() / deliveryTime.Seconds()
+			w.Metrics.RecordDelivery(ratio, deliveryTime)
+			w.log.Log(logger.Event{
+				Time:          time.Now(),
+				Type:          "request",
+				WorkerID:      w.ID,
+				StatusCode:    http.StatusOK,
+				LatencyMs:     deliveryTime.Milliseconds(),
+				DeliveryRatio: ratio,
+				Outcome:       "ok",
+			})
+
+			// Wait the remainder of the segment duration to simulate real playback pace.
+			wait := manifest.SegmentDuration - deliveryTime
+			if wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-timer.C:
+				case <-w.ctx.Done():
+					timer.Stop()
+					return
+				}
+			}
 		}
+		// All segments consumed — loop back to simulate continuous playback.
 	}
 }
 
@@ -208,6 +262,7 @@ func (w *Worker) runDirectLoop() {
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, end))
 
+		w.Metrics.RecordStarted()
 		start := time.Now()
 		resp, err := w.client.Do(req)
 		if err != nil {
@@ -270,6 +325,29 @@ func (w *Worker) runDirectLoop() {
 				return
 			}
 		}
+	}
+}
+
+// callDecision pre-registers the transcode session with Plex via the /decision
+// endpoint. This signals to Plex that this is a new concurrent stream from the
+// same client, not a replacement for an existing session. Errors are ignored —
+// the subsequent start.mpd fetch will fail if the server is truly unreachable.
+func (w *Worker) callDecision() {
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, w.client.TranscodeDecisionURL(w.cfg), nil)
+	if err != nil {
+		return
+	}
+	resp, err := w.client.Do(req)
+	if err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		w.log.Log(logger.Event{
+			Time:       time.Now(),
+			Type:       "transcode_poll",
+			WorkerID:   w.ID,
+			StatusCode: resp.StatusCode,
+			Outcome:    "decision",
+		})
 	}
 }
 

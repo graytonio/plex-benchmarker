@@ -1,7 +1,6 @@
 package benchmark_test
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,37 +13,40 @@ import (
 	"github.com/graytonw/plex-benchmarker/internal/plex"
 )
 
-// buildTranscodeServer returns a test server that serves a 3-segment HLS playlist
-// then serves the segment bytes.
-func buildTranscodeServer(t *testing.T) *httptest.Server {
+// buildDASHServer returns a test server that serves a 3-segment DASH MPD
+// (100 ms per segment) and the corresponding .m4s segment bytes.
+func buildDASHServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/video/:/transcode/universal/start.m3u8", func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		playlist := fmt.Sprintf(`#EXTM3U
-#EXT-X-TARGETDURATION:1
-#EXTINF:1.0,
-http://%s/seg/0.ts
-#EXTINF:1.0,
-http://%s/seg/1.ts
-#EXTINF:1.0,
-http://%s/seg/2.ts
-#EXT-X-ENDLIST`, host, host, host)
-		w.Write([]byte(playlist))
+	// 3 segments × 100 ms = 300 ms total presentation duration
+	const mpd = `<?xml version="1.0" encoding="utf-8"?>` + "\n" +
+		`<MPD mediaPresentationDuration="PT0.3S">` + "\n" +
+		`  <Period>` + "\n" +
+		`    <AdaptationSet>` + "\n" +
+		`      <SegmentTemplate timescale="10" duration="1" media="seg/$Number$.m4s" startNumber="0"/>` + "\n" +
+		`      <Representation id="0" mimeType="video/mp4"/>` + "\n" +
+		`    </AdaptationSet>` + "\n" +
+		`  </Period>` + "\n" +
+		`</MPD>` + "\n"
+
+	mux.HandleFunc("/video/:/transcode/universal/start.mpd", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		w.Write([]byte(mpd))
 	})
-	mux.HandleFunc("/seg/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/video/:/transcode/universal/decision", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/video/:/transcode/universal/seg/", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("fakesegmentdata"))
 	})
 	mux.HandleFunc("/video/:/transcode/universal/session", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete {
-			w.WriteHeader(http.StatusOK)
-		}
+		w.WriteHeader(http.StatusOK)
 	})
 	return httptest.NewServer(mux)
 }
 
 func TestWorker_Transcode_RecordsDeliveries(t *testing.T) {
-	srv := buildTranscodeServer(t)
+	srv := buildDASHServer(t)
 	defer srv.Close()
 
 	client := plex.NewClient(srv.Listener.Addr().String(), "")
@@ -55,9 +57,9 @@ func TestWorker_Transcode_RecordsDeliveries(t *testing.T) {
 		ClientID:  "client-test",
 	}
 
-	w := benchmark.NewWorker(1, client, cfg, logger.Nop{})
+	w := benchmark.NewWorker(1, client, cfg, 0, logger.Nop{})
 	w.Start()
-	// Let it run through the 3-segment playlist (1s each)
+	// 3 segments × 100 ms ≈ 300 ms; give 500 ms to receive at least one.
 	time.Sleep(500 * time.Millisecond)
 	w.Stop()
 
@@ -91,7 +93,7 @@ func TestWorker_DirectPlay_RecordsDeliveries(t *testing.T) {
 		ClientID:  "client-test",
 	}
 
-	w := benchmark.NewWorker(2, client, cfg, logger.Nop{})
+	w := benchmark.NewWorker(2, client, cfg, 0, logger.Nop{})
 	w.Start()
 	time.Sleep(600 * time.Millisecond)
 	w.Stop()
@@ -127,7 +129,7 @@ func (c *capLog) ofType(typ string) []logger.Event {
 }
 
 func TestWorker_Transcode_LogsRequestEvents(t *testing.T) {
-	srv := buildTranscodeServer(t)
+	srv := buildDASHServer(t)
 	defer srv.Close()
 
 	client := plex.NewClient(srv.Listener.Addr().String(), "")
@@ -139,7 +141,7 @@ func TestWorker_Transcode_LogsRequestEvents(t *testing.T) {
 	}
 
 	cl := &capLog{}
-	w := benchmark.NewWorker(1, client, cfg, cl)
+	w := benchmark.NewWorker(1, client, cfg, 0, cl)
 	w.Start()
 	time.Sleep(500 * time.Millisecond)
 	w.Stop()
@@ -201,7 +203,7 @@ func TestWorker_DirectPlay_LogsRequestEvents(t *testing.T) {
 	}
 
 	cl := &capLog{}
-	w := benchmark.NewWorker(3, client, cfg, cl)
+	w := benchmark.NewWorker(3, client, cfg, 0, cl)
 	w.Start()
 	time.Sleep(600 * time.Millisecond)
 	w.Stop()
