@@ -1,0 +1,73 @@
+# ConfigMap — edit PLEX_HOST to match your server before applying.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plex-benchmarker
+  labels:
+    app: plex-benchmarker
+data:
+  PLEX_HOST: "192.168.1.100:32400"   # ← your Plex server address:port
+---
+# Secret — fill in your Plex auth token, or create it from the CLI instead:
+#   kubectl create secret generic plex-benchmarker \
+#     --from-literal=PLEX_TOKEN=<your-token>
+apiVersion: v1
+kind: Secret
+metadata:
+  name: plex-benchmarker
+  labels:
+    app: plex-benchmarker
+stringData:
+  PLEX_TOKEN: ""   # ← your Plex auth token (leave empty for unauthenticated local servers)
+---
+# Job — runs one benchmark and exits.
+# Results are written as JSON to stdout; retrieve them with:
+#   kubectl logs -l app=plex-benchmarker
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: plex-benchmarker
+  labels:
+    app: plex-benchmarker
+spec:
+  ttlSecondsAfterFinished: 86400   # auto-delete pod/job after 24 h
+  activeDeadlineSeconds: 7200      # abort if the run exceeds 2 h
+  backoffLimit: 0                  # do not retry on failure
+  template:
+    metadata:
+      labels:
+        app: plex-benchmarker
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: plex-benchmarker
+          image: ghcr.io/graytonw/plex-benchmarker:latest
+          imagePullPolicy: Always
+          args:
+            - --host=$(PLEX_HOST)
+            - --token=$(PLEX_TOKEN)
+            - --resolution=both
+            - --type=both
+            - --ramp-interval=10s
+            - --stability-window=30s
+            - --startup-grace=5s
+            - --transcode-warmup=8
+            - --json
+          env:
+            - name: PLEX_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: plex-benchmarker
+                  key: PLEX_HOST
+            - name: PLEX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: plex-benchmarker
+                  key: PLEX_TOKEN
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi

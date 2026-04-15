@@ -1,0 +1,59 @@
+# CronJob — runs the benchmark on a schedule.
+# Requires the ConfigMap and Secret from job.yaml; apply that first:
+#   kubectl apply -f k8s/job.yaml
+#
+# To trigger a run immediately from a CronJob without waiting for the schedule:
+#   kubectl create job plex-benchmarker-manual --from=cronjob/plex-benchmarker
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: plex-benchmarker
+  labels:
+    app: plex-benchmarker
+spec:
+  schedule: "0 2 * * 0"          # weekly — Sunday at 02:00; adjust as needed
+  concurrencyPolicy: Forbid       # skip a new run if the previous one is still active
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 7200   # abort if the run exceeds 2 h
+      backoffLimit: 0               # do not retry on failure
+      template:
+        metadata:
+          labels:
+            app: plex-benchmarker
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: plex-benchmarker
+              image: ghcr.io/graytonw/plex-benchmarker:latest
+              imagePullPolicy: Always
+              args:
+                - --host=$(PLEX_HOST)
+                - --token=$(PLEX_TOKEN)
+                - --resolution=both
+                - --type=both
+                - --ramp-interval=10s
+                - --stability-window=30s
+                - --startup-grace=5s
+                - --transcode-warmup=8
+                - --json
+              env:
+                - name: PLEX_HOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: plex-benchmarker
+                      key: PLEX_HOST
+                - name: PLEX_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: plex-benchmarker
+                      key: PLEX_TOKEN
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
