@@ -39,7 +39,7 @@ func fastDASHServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/video/:/transcode/universal/seg/", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("data"))
 	})
-	mux.HandleFunc("/video/:/transcode/universal/session", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/video/:/transcode/universal/stop", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 	return httptest.NewServer(mux)

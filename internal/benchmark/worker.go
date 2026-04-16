@@ -354,8 +354,8 @@ func (w *Worker) callDecision() {
 // deleteTranscodeSession sends the teardown DELETE to Plex. Errors are ignored.
 func (w *Worker) deleteTranscodeSession() {
 	req, err := http.NewRequest(http.MethodDelete,
-		fmt.Sprintf("%s/video/:/transcode/universal/session?session=%s",
-			w.client.BaseURL(), w.cfg.SessionID),
+		fmt.Sprintf("%s/video/:/transcode/universal/stop?session=%s&X-Plex-Client-Identifier=%s",
+			w.client.BaseURL(), w.cfg.SessionID, w.cfg.ClientID),
 		nil)
 	if err != nil {
 		return

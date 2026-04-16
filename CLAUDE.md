@@ -64,7 +64,7 @@ The `StartupGrace` condition is important: without it, any worker whose first re
 - Fetches M3U8 playlist first, then iterates segments
 - `ratio = targetDuration / deliveryTime` per segment
 - Waits `targetDuration - deliveryTime` after each segment to simulate real-time pace
-- Sends DELETE to `/video/:/transcode/universal/session` on Stop()
+- Sends DELETE to `/video/:/transcode/universal/stop?session={id}&X-Plex-Client-Identifier={clientID}` on Stop()
 
 ## Important implementation details
 
