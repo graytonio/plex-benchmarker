@@ -61,8 +61,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/graytonw/plex-benchmarker:${{ github.ref_name }}
-            ghcr.io/graytonw/plex-benchmarker:latest
+            ghcr.io/graytonio/plex-benchmarker:${{ github.ref_name }}
+            ghcr.io/graytonio/plex-benchmarker:latest
 
       - uses: softprops/action-gh-release@v2
         with:

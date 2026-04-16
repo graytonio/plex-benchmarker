@@ -27,7 +27,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: plex-benchmarker
-              image: ghcr.io/graytonw/plex-benchmarker:latest
+              image: ghcr.io/graytonio/plex-benchmarker:latest
               imagePullPolicy: Always
               args:
                 - --host=$(PLEX_HOST)
